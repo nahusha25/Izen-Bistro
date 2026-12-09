@@ -4855,15 +4855,22 @@ class RestaurantStore:
 		if target_batch:
 			target_batch["status"] = new_status
 			all_b = target_order.get("batches", [])
-			if all(b.get("status") == "Served" for b in all_b):
+			active_b = [b for b in all_b if b.get("status") != "Cancelled"]
+			if not active_b:
+				target_order["status"] = "Cancelled"
+				target_order["badge_class"] = status_badge_map["Cancelled"]
+			elif all(b.get("status") == "Served" for b in active_b):
 				target_order["status"] = "Served"
 				target_order["badge_class"] = status_badge_map["Served"]
-			elif any(b.get("status") == "Ready" for b in all_b) and not any(b.get("status") in ["Confirmed", "Preparing"] for b in all_b):
+			elif any(b.get("status") == "Ready" for b in active_b) and not any(b.get("status") in ["Confirmed", "Preparing"] for b in active_b):
 				target_order["status"] = "Ready"
 				target_order["badge_class"] = status_badge_map["Ready"]
-			elif any(b.get("status") == "Preparing" for b in all_b):
+			elif any(b.get("status") == "Preparing" for b in active_b):
 				target_order["status"] = "Preparing"
 				target_order["badge_class"] = status_badge_map["Preparing"]
+			elif any(b.get("status") == "Confirmed" for b in active_b):
+				target_order["status"] = "Confirmed"
+				target_order["badge_class"] = status_badge_map["Confirmed"]
 			else:
 				target_order["status"] = new_status
 				target_order["badge_class"] = status_badge_map.get(new_status, "badge-info")
@@ -4872,6 +4879,55 @@ class RestaurantStore:
 			target_order["badge_class"] = status_badge_map.get(new_status, "badge-info")
 			for b in target_order.get("batches", []):
 				b["status"] = new_status
+
+		# Recalculate order & unpaid bill totals when a batch or order is cancelled
+		if new_status == "Cancelled":
+			if target_order.get("batches"):
+				remaining_items = []
+				for b in target_order.get("batches", []):
+					if b.get("status") != "Cancelled":
+						remaining_items.extend(b.get("items", []))
+				target_order["items"] = remaining_items
+			else:
+				target_order["items"] = []
+
+			new_subtotal = sum(float(it.get("amount", float(it.get("price", 0)) * int(it.get("qty", 1)))) for it in target_order["items"])
+			new_tax = round(new_subtotal * 0.05, 2)
+			new_cgst = round(new_tax / 2.0, 2)
+			new_sgst = round(new_tax - new_cgst, 2)
+			new_total = round(new_subtotal + new_tax, 2)
+
+			target_order["subtotal"] = new_subtotal
+			target_order["tax"] = new_tax
+			target_order["cgst"] = new_cgst
+			target_order["sgst"] = new_sgst
+			target_order["total"] = new_total
+			target_order["formatted_total"] = f"₹{new_total:,.2f}".rstrip("0").rstrip(".") if new_total % 1 else f"₹{int(new_total):,}"
+
+			bill = next((b for b in data.get("bills", []) if b.get("order_id") == target_order.get("order_id")), None)
+			if bill and bill.get("payment_status") != "Paid":
+				bill["items"] = [
+					{
+						"item_id": it.get("item_id"),
+						"name": it.get("name"),
+						"qty": int(it.get("qty", 1)),
+						"price": int(it.get("price", 0)),
+						"amount": int(it.get("qty", 1)) * int(it.get("price", 0)),
+						"formatted_price": f"₹{int(it.get('price', 0)):,}",
+						"formatted_amount": f"₹{int(it.get('qty', 1)) * int(it.get('price', 0)):,}",
+						"round": it.get("round", 1),
+					}
+					for it in target_order["items"]
+				]
+				bill["subtotal"] = new_subtotal
+				bill["formatted_subtotal"] = f"₹{new_subtotal:,}"
+				bill["cgst"] = new_cgst
+				bill["sgst"] = new_sgst
+				bill["tax"] = new_tax
+				bill["total"] = new_total
+				bill["formatted_total"] = target_order["formatted_total"]
+				if not target_order["items"]:
+					bill["status"] = "Cancelled"
 
 		# Sync table order_status (and release dynamic Room Service table slot once delivered/cancelled)
 		table = next((t for t in data.get("tables", []) if t.get("order_id") == target_order.get("order_id")), None)
