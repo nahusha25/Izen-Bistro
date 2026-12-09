@@ -293,6 +293,18 @@ class KitchenDisplaySystem {
 			me.update_ticket_status(order_id, next_status);
 		});
 
+		// 6b. Kitchen Ticket Cancel Button Click (New / Confirmed only)
+		this.container.on('click', '.btn-kds-cancel', function (e) {
+			e.stopPropagation();
+			let order_id = $(this).data('order-id');
+			frappe.confirm(
+				__('Are you sure you want to cancel this order?'),
+				() => {
+					me.update_ticket_status(order_id, 'Cancelled');
+				}
+			);
+		});
+
 		// 7. Ticket Recipe & Ingredient Consumption Modal Click
 		this.container.on('click', '.btn-view-recipe, .ticket-header-banner', function (e) {
 			e.stopPropagation();
@@ -586,9 +598,14 @@ class KitchenDisplaySystem {
 
 			actionBtnHtml = `
 				${stockWarning}
-				<button type="button" class="btn-kds-action btn-start-prep" data-order-id="${order.order_id}" data-next-status="Preparing">
-					<i class="fa fa-fire"></i> ${__('Start Preparing')}
-				</button>
+				<div class="kds-confirmed-actions" style="display: flex; gap: 8px;">
+					<button type="button" class="btn-kds-action btn-start-prep" data-order-id="${order.order_id}" data-next-status="Preparing" style="flex: 1;">
+						<i class="fa fa-fire"></i> ${__('Start Preparing')}
+					</button>
+					<button type="button" class="btn-kds-cancel" data-order-id="${order.order_id}" title="${__('Cancel Order')}">
+						<i class="fa fa-times"></i> ${__('Cancel')}
+					</button>
+				</div>
 			`;
 		} else if (colType === 'preparing') {
 			actionBtnHtml = `
@@ -674,7 +691,8 @@ class KitchenDisplaySystem {
 					let actionLabels = {
 						'Preparing': __('started preparing in kitchen (kitchen stock consumed)'),
 						'Ready': __('marked ready for pickup'),
-						'Served': __('marked served & routed to billing')
+						'Served': __('marked served & routed to billing'),
+						'Cancelled': __('cancelled')
 					};
 					let label = actionLabels[next_status] || next_status;
 					frappe.show_alert({
